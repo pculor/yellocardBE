@@ -5,11 +5,13 @@ services:
       - SERVICES=cloudformation,apigateway,lambda,dynamodb,s3,iam,logs,sts
       - DEBUG=0
       - AWS_DEFAULT_REGION=us-east-1
+      - LAMBDA_EXECUTOR=docker-reuse   # reuse container for faster reloads
     ports:
       - "4566:4566"
     volumes:
       - localstack_data:/var/lib/localstack
       - /var/run/docker.sock:/var/run/docker.sock
+      - ./src:/var/task           # <-- mount Lambda source here
 
   deploy:
     image: public.ecr.aws/sam/build-nodejs20.x:latest
