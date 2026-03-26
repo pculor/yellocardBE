@@ -11,6 +11,7 @@ Globals:
       Variables:
         TABLE_NAME: !Ref TransactionsTable
         AWS_NODEJS_CONNECTION_REUSE_ENABLED: "1"
+        IS_LOCAL: "true"
 
 Resources:
   Api:
@@ -31,10 +32,60 @@ Resources:
       AttributeDefinitions:
         - AttributeName: id
           AttributeType: S
+        - AttributeName: reference
+          AttributeType: S
       KeySchema:
         - AttributeName: id
           KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: reference-index
+          KeySchema:
+            - AttributeName: reference
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
 
+  TransactionProcessorFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/transactionProcessor.ts
+    Properties:
+      Handler: transactionProcessor.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TransactionsTable
+
+  TransactionProcessorInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref TransactionProcessorFunction
+      Action: lambda:InvokeFunction
+      Principal: scheduler.amazonaws.com
+
+  SchedulerExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeLambda
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt TransactionProcessorFunction.Arn
 
   HealthCheckFunction:
     Type: AWS::Serverless::Function
@@ -68,6 +119,19 @@ Resources:
           - src/createTransaction.ts
     Properties:
       Handler: createTransaction.handler
+      Environment:
+        Variables:
+          SCHEDULER_ROLE_ARN: !GetAtt SchedulerExecutionRole.Arn
+          TRANSACTION_PROCESSOR_ARN: !GetAtt TransactionProcessorFunction.Arn
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TransactionsTable
+        - Statement:
+            Effect: Allow
+            Action:
+              - scheduler:CreateSchedule
+              - scheduler:DeleteSchedule
+            Resource: "*"
       Events:
         CreateTransaction:
           Type: Api
@@ -88,6 +152,9 @@ Resources:
           - src/getTransaction.ts
     Properties:
       Handler: getTransaction.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TransactionsTable
       Events:
         GetTransaction:
           Type: Api
@@ -96,6 +163,28 @@ Resources:
             Path: /transactions/{id}
             Method: GET
 
+  ListTransactionsFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/listTransactions.ts
+    Properties:
+      Handler: listTransactions.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TransactionsTable
+      Events:
+        ListTransactions:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /transactions
+            Method: GET
 
 Outputs:
   ApiBaseUrl:
